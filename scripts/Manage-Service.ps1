@@ -1,44 +1,49 @@
-[CmdletBinding()]
-param(
-    [ValidateSet('Install', 'Start', 'Stop', 'Status', 'Uninstall')]
+﻿param(
+    [ValidateSet('Install','Uninstall','Start','Stop','Status','SyncNow')]
     [string]$Action = 'Status'
 )
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
-$user = [Security.Principal.WindowsIdentity]::GetCurrent()
-$name = "LINE Export Archive ($($user.User.Value))"
+$serviceRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+$taskName = 'LINE Message Archive'
+$python = Join-Path $serviceRoot 'runtime\python\python.exe'
+$pythonw = Join-Path $serviceRoot 'runtime\python\pythonw.exe'
+$worker = Join-Path $serviceRoot 'src\local_archive.py'
 switch ($Action) {
     'Install' {
-        $python = Join-Path $root '.venv/Scripts/pythonw.exe'
-        $importer = Join-Path $root 'archive.py'
-        if (!(Test-Path -LiteralPath $python -PathType Leaf)) {
-            throw 'Run scripts/Setup.ps1 first.'
+        if (-not (Test-Path -LiteralPath $pythonw) -or -not (Test-Path -LiteralPath $worker)) {
+            throw 'Service runtime or source is missing.'
         }
-        $taskAction = New-ScheduledTaskAction -Execute $python -Argument ('"{0}"' -f $importer) -WorkingDirectory $root
-        $logon = New-ScheduledTaskTrigger -AtLogOn -User $user.Name
-        $daily = New-ScheduledTaskTrigger -Daily -At '00:00'
-        $repeat = New-ScheduledTaskTrigger -Once -At '00:00' -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 1)
-        $daily.Repetition = $repeat.Repetition
-        $principal = New-ScheduledTaskPrincipal -UserId $user.Name -LogonType Interactive -RunLevel Limited
-        $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
-        Register-ScheduledTask -TaskName $name -Action $taskAction -Trigger @($logon, $daily) -Principal $principal -Settings $settings -Force | Out-Null
-        Start-ScheduledTask -TaskName $name
-    }
-    'Start' {
-        Enable-ScheduledTask -TaskName $name | Out-Null
-        Start-ScheduledTask -TaskName $name
-    }
-    'Stop' {
-        Disable-ScheduledTask -TaskName $name | Out-Null
-        Stop-ScheduledTask -TaskName $name
-    }
-    'Status' {
-        Get-ScheduledTask -TaskName $name | Select-Object TaskName, State
-        Get-ScheduledTaskInfo -TaskName $name | Select-Object LastRunTime, LastTaskResult, NextRunTime
+        $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        if ($existing -and $existing.Actions.Execute -ne $pythonw) {
+            throw 'An unrelated task uses this name. Inspect it before replacing.'
+        }
+        $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $taskAction = New-ScheduledTaskAction -Execute $pythonw -Argument ('-X utf8 "' + $worker + '"') -WorkingDirectory $serviceRoot
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity
+        $principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType Interactive -RunLevel Limited
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Hours 1)
+        Register-ScheduledTask -TaskName $taskName -Action $taskAction -Trigger $trigger -Principal $principal -Settings $settings -Description 'Local LINE message and picture archive' -Force | Select-Object TaskName,State
     }
     'Uninstall' {
-        Disable-ScheduledTask -TaskName $name | Out-Null
-        Stop-ScheduledTask -TaskName $name
-        Unregister-ScheduledTask -TaskName $name -Confirm:$false
+        Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+    }
+    'Start' { Start-ScheduledTask -TaskName $taskName }
+    'Stop' { Stop-ScheduledTask -TaskName $taskName }
+    'Status' {
+        Get-ScheduledTask -TaskName $taskName | Select-Object TaskName,State
+        $statusPath = Join-Path $serviceRoot 'logs\status.json'
+        if (Test-Path -LiteralPath $statusPath) { Get-Content -LiteralPath $statusPath -Encoding UTF8 }
+    }
+    'SyncNow' {
+        Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        for ($i = 0; $i -lt 20; $i++) {
+            if ((Get-ScheduledTask -TaskName $taskName).State -ne 'Running') { break }
+            Start-Sleep -Milliseconds 250
+        }
+        try {
+            & $python -X utf8 $worker --once
+            if ($LASTEXITCODE -ne 0) { throw 'Manual sync failed; inspect logs/status.json.' }
+        } finally { Start-ScheduledTask -TaskName $taskName }
     }
 }

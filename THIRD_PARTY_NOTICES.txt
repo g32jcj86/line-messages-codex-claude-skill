@@ -1,0 +1,12 @@
+bensonmaxai/line-desktop-mcp (MIT): the decoder for encrypted original pictures in src/archive_assets.py
+is derived from it. See docs/licenses/line-desktop-mcp-LICENSE.
+https://github.com/bensonmaxai/line-desktop-mcp
+
+RapidOCR and the PaddleOCR models it bundles: installed by scripts/Setup.ps1, not stored in this repository.
+See docs/licenses/RapidOCR-LICENSE and docs/licenses/RapidOCR-MODEL_LICENSES.md.
+
+yung13yubabie/line-summary: facts about LINE's local database (cipher name, where the key is held, table names)
+were learned from this project. None of its code is included.
+https://github.com/yung13yubabie/line-summary
+
+Python and the packages in requirements.txt are downloaded during setup and keep their own licenses.

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file: data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <link rel="icon" href="assets/icons/app.png" type="image/png">
+    <title>LINE · 本機紀錄</title>
+    <link rel="stylesheet" href="LineArchive.css">
+    <script src="desktop-bridge.js" defer></script>
+    <script src="LineArchive.js" defer></script>
+</head>
+<body>
+    <main class="desktop-window" id="app" aria-label="LINE 本機聊天紀錄">
+        <nav class="rail" aria-label="主選單">
+            <div class="brand" title="LINE 本機紀錄">L<span>LOCAL</span></div>
+            <button class="rail-button active" data-mode="chats" title="聊天室" aria-label="聊天室"><span class="icon">▤</span><small>聊天</small></button>
+            <button class="rail-button" data-mode="images" title="已保存圖片" aria-label="已保存圖片"><span class="icon">▧</span><small>圖片</small></button>
+            <button class="rail-button" data-mode="changes" title="訊息異動" aria-label="訊息異動"><span class="icon">◷</span><small>異動</small></button>
+            <div class="rail-spacer"></div>
+            <span class="local-dot" title="只讀取此電腦的本機資料"></span>
+            <button class="rail-button" id="settingsButton" title="設定" aria-label="開啟設定"><span class="icon">⚙</span><small>設定</small></button>
+        </nav>
+        <section class="chat-sidebar" aria-label="已記錄的聊天室">
+            <header class="sidebar-title"><h1>聊天<span id="chatCount">0</span></h1><button class="icon-button" id="syncButton" title="同步" aria-label="同步">↻</button></header>
+            <label class="search-box"><span>⌕</span><input id="chatSearch" type="search" placeholder="搜尋對象、群組或訊息" autocomplete="off" aria-label="搜尋對象群組或訊息"><kbd>Ctrl F</kbd></label>
+            <div class="filters" role="tablist" aria-label="聊天室類型"><button class="active" data-filter="all" role="tab">全部</button><button data-filter="group" role="tab">群組</button><button data-filter="personal" role="tab">個人</button></div>
+            <div class="chat-list" id="chatList" role="listbox" aria-label="聊天室清單"></div>
+            <footer class="sync-summary"><span class="sync-light" id="syncLight"></span><div><strong id="syncTitle">正在載入紀錄</strong><small id="syncTime"></small></div></footer>
+        </section>
+        <section class="conversation" aria-label="聊天內容">
+            <header class="conversation-header"><div class="avatar small" id="headerAvatar">L</div><div class="header-copy"><h2 id="chatTitle">我的本機 LINE 紀錄</h2><p id="chatSubtitle"></p></div><button class="icon-button" id="conversationSearchButton" title="在此對話搜尋" aria-label="在此對話搜尋">⌕</button><button class="icon-button" id="infoButton" title="對話資訊" aria-label="對話資訊">ⓘ</button></header>
+            <div class="conversation-search" id="conversationSearchBar" hidden><input id="messageSearch" type="search" placeholder="在這段對話中搜尋" aria-label="搜尋目前對話"><span id="searchCount"></span><button class="icon-button" id="previousHit" aria-label="上一個搜尋結果">↑</button><button class="icon-button" id="nextHit" aria-label="下一個搜尋結果">↓</button><button class="icon-button" id="closeSearch" aria-label="關閉搜尋">×</button></div>
+            <div id="chatProgress" class="chat-progress-panel" role="status" aria-live="polite" hidden></div>
+            <div class="archive-strip"><span id="rangeLabel"></span><button id="jumpLatest" class="text-button" aria-label="回到最新">↓</button></div>
+            <div class="messages" id="messages" tabindex="0"><div class="empty-state"><div class="empty-logo">▤</div><h3>選擇對話</h3></div></div>
+
+        </section>
+        <aside class="info-panel" id="infoPanel" hidden><header><h3>對話資訊</h3><button class="icon-button" id="closeInfo" aria-label="關閉對話資訊">×</button></header><div id="infoContent"></div></aside>
+    </main>
+
+    <dialog id="settingsDialog" class="settings-dialog">
+        <header class="dialog-header"><div><h2>記錄設定</h2></div><button class="icon-button" data-close-dialog aria-label="關閉設定">×</button></header>
+
+        <form id="settingsForm">
+            <label class="toggle-row"><span><strong>背景記錄</strong></span><input id="settingEnabled" type="checkbox" role="switch"></label>
+            <label class="field-label" for="settingKeywords">對象／群組名稱包含</label><textarea id="settingKeywords" rows="2" placeholder="每行輸入一個名稱關鍵字"></textarea>
+            <label class="field-label" for="settingNames">另外指定的完整名稱</label><textarea id="settingNames" rows="2" placeholder="從下方清單勾選，也可每行填入完整名稱"></textarea>
+            <input class="catalog-search" id="catalogSearch" type="search" placeholder="搜尋 LINE 對象／群組名稱" aria-label="搜尋可選對象">
+            <div class="catalog-picker" id="catalogList" aria-label="可從 LINE 取得的對象"></div>
+
+
+            <div class="settings-columns"><label class="field-label">定時同步<select id="settingInterval"><option value="3600">每小時一次</option><option value="1800">每 30 分鐘</option><option value="900">每 15 分鐘</option><option value="300">每 5 分鐘</option><option value="10">即時（10 秒內）</option></select></label><label class="toggle-row compact"><span><strong>保存傳送的圖片</strong></span><input id="settingImages" type="checkbox" role="switch"></label></div>
+
+            <label class="toggle-row"><span><strong>離線圖片 OCR</strong></span><input id="settingOCR" type="checkbox" role="switch"></label>
+            <div id="settingsError" class="form-error" role="alert"></div>
+            <footer class="dialog-actions"><button type="button" class="secondary-button" data-close-dialog>取消</button><button type="submit" class="primary-button" id="saveSettings">儲存並同步</button></footer>
+        </form>
+    </dialog>
+    <dialog id="historyDialog" class="history-dialog"><header class="dialog-header"><div><h2>訊息歷程</h2></div><button class="icon-button" data-close-dialog aria-label="關閉訊息歷程">×</button></header><div id="historyContent"></div></dialog>
+    <dialog id="imageDialog" class="image-dialog" aria-label="圖片檢視">
+        <header><span id="imageCaption"></span><span id="imageCounter"></span><button class="icon-button" data-close-dialog aria-label="關閉圖片">×</button></header>
+        <div class="image-stage"><button class="image-navigation previous" id="previousImage" aria-label="上一張圖片"><img class="ui-icon" src="assets/icons/up.png" alt=""></button><img id="fullImage" alt="聊天圖片"><button class="image-navigation next" id="nextImage" aria-label="下一張圖片"><img class="ui-icon" src="assets/icons/down.png" alt=""></button></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+</body>
+</html>

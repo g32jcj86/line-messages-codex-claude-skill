@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "chat_names": [],
+  "chat_name_keywords": [],
+  "poll_seconds": 10,
+  "save_images": true,
+  "ocr_enabled": true
+}

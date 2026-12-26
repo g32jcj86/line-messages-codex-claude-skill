@@ -1,13 +1,13 @@
-.venv/
-__pycache__/
-*.py[cod]
+# 聊天紀錄、帳號設定與執行環境都只留在本機。
+/config/*
+!/config/*.example.json
+!/config/ocr-models.json
+/data/
+/logs/
+/models/
+/runtime/
+*.lnk
 *.sqlite*
-*.db*
-*.log
+*.edb*
 .env*
-.mcp.json
-inbox/
-data/
-dist/
-*.txt
-!requirements.txt
+__pycache__/

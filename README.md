@@ -1,74 +1,73 @@
-# LINE Messages Skill for Codex & Claude Code
+# LINE 本機聊天紀錄
 
-讓 Codex 與 Claude Code 透過 Skill 和唯讀 MCP 查詢你匯出的 LINE 訊息。Windows 登入後每 5 分鐘檢查匯入資料夾，也可用本機檢視器搜尋。
+把電腦版 LINE 的訊息、圖片與異動持續保存在自己的電腦，用獨立視窗翻閱和搜尋，也可以讓 Codex 或 Claude Code 查詢。
+
+- **只保存你選的聊天室。** 有新訊息約 10 秒內存下；對方收回或編輯後，先前存到的內容仍在。
+- **圖片文字可以搜尋。** 繁體中文辨識在本機離線執行。
+- **很快。** 在 44 萬則訊息的紀錄上，平常同步約 0.3 秒，視窗約 2 秒開好，AI 查詢連同步約 1 秒。
+- **不連網、不改 LINE。** 對 LINE 的資料只讀不寫，不傳送訊息，也不會把紀錄上傳。
+
+## 使用前請先了解
+
+電腦版 LINE 的資料庫有加密，密碼只存在執行中的 LINE 記憶體裡。本工具會讀取**你自己電腦上** LINE 程序的記憶體來找到這組密碼，只在本機記憶體中使用，不寫檔也不傳送。防毒軟體可能因此提出警告。
+
+保存下來的紀錄**沒有加密**，能登入這台電腦的人就看得到。請只用在你有權查看的帳號與聊天，並自行確認符合當地法律與 LINE 條款。
 
 ## 安裝
 
-需要 Windows、Git、Python 3.11 以上（含 Tcl/Tk）與 LINE 桌面版。若要使用 MCP，先安裝並登入對應 CLI，確認 `codex` 或 `claude` 在 PATH 中。
-
-在 GitHub 點 **Code** 複製網址，以實際網址替換下方第一行的佔位文字，再於 PowerShell 執行。
+需要 Windows 10 或 11（64 位元），並已登入電腦版 LINE。不需要先裝 Python。
 
 ```powershell
-git clone "REPOSITORY_HTTPS_URL"
+git clone https://github.com/g32jcj86/line-messages-codex-claude-skill.git
 cd line-messages-codex-claude-skill
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Setup.ps1 -Client Both
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Setup.ps1 -Client Both
 ```
 
-`-Client` 可選 `Codex`、`Claude`、`Both` 或 `None`。加入 `-NoBackground` 只使用手動匯入。Python 不在 PATH 時，加 `-Python` 並指定執行檔路徑。重開 AI 工具後，用 `codex mcp list` 或 `claude mcp list` 確認列出 `line-export-archive`。
+`-Client` 可選 `Codex`、`Claude`、`Both` 或 `None`，會註冊 MCP 並安裝查詢技能，之後要重新啟動該 AI 工具。登入過多個 LINE 帳號時，加 `-DbPath` 指定資料庫檔案。
 
-<details>
-<summary>手動註冊 MCP 或安裝選用技能</summary>
+安裝完成後，開啟資料夾裡的「LINE 本機聊天紀錄」捷徑，到「設定」選擇要保存的聊天室。沒選之前不會保存任何訊息。
 
-安裝後在專案根目錄執行相應指令。使用兩個用戶端時可各執行一次。
+## 查詢
+
+在視窗裡可以搜尋訊息、圖片文字與檔名，也能只看圖片或只看異動。
+
+也可以直接問 AI，例如「到 LINE 查『專案群組』以前有沒有討論過交期，包含圖片裡的文字」。AI 只能讀取你選擇保存的聊天室，沒有修改或傳送的功能。查到的片段會送進你使用的 AI 服務，敏感內容請改用本機視窗查看。
+
+查詢額度與可讀的日期範圍在 `config\mcp-access.json`。
+
+## 保存得到與保存不到的內容
+
+| 內容 | 說明 |
+| --- | --- |
+| 訊息、收回、編輯、回應 | 保存這台電腦上的 LINE 收到過的內容。收回前沒存到的無法還原。 |
+| 圖片原圖 | 電腦版 LINE 要點開圖片才會下載原圖。點開後約 10 秒會補進紀錄，沒點開的只有縮圖。 |
+| 從這台電腦傳出的圖片 | 在 LINE 刪掉暫存檔前先存下。 |
+| 較舊的圖片 | 早期訊息使用另一種加密格式，目前無法解開。 |
+| 影片 | 15 秒以內。 |
+| 其他檔案 | 只記檔名。 |
+
+## 管理與移除
 
 ```powershell
-$python = (Resolve-Path .\.venv\Scripts\python.exe).Path
-$server = (Resolve-Path .\mcp_server.py).Path
-codex mcp add line-export-archive -- $python $server
-claude mcp add --transport stdio --scope user line-export-archive -- $python $server
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Manage-Service.ps1 -Action Status
 ```
 
-將 `integrations/codex/line-export-messages` 複製到使用專案的 `.agents/skills/`，或把 `integrations/claude/line-export-messages` 複製到 `.claude/skills/`。若已有同名技能，先檢查內容再更新。
+`Status` 可換成 `Start`、`Stop`、`SyncNow` 或 `Uninstall`。移除時先執行 `Uninstall`，再視需要執行 `codex mcp remove line-local`、`claude mcp remove --scope user line-local`，並刪除技能資料夾 `line-messages`。紀錄都在 `data` 資料夾，刪除專案前請先備份。
 
-[Codex MCP](https://developers.openai.com/codex/mcp) · [Claude Code MCP](https://code.claude.com/docs/en/mcp)
+更新時先 `Stop`，執行 `git pull`，再執行一次 `Setup.ps1`。設定與紀錄會保留。
 
-</details>
-
-## 匯入與查詢
-
-1. 在 LINE 開啟聊天室，往上捲動載入所需期間，再從選單選「儲存聊天」。[LINE 匯出說明](https://help.line.me/line?contentId=20007388)
-2. 把匯出的 `.txt` 複製到 `%LOCALAPPDATA%\LineExportArchive\inbox`。檔名即聊天室名稱，例如 `測試專案.txt`。同一聊天室補匯時沿用檔名。
-3. 等待背景匯入，或開啟檢視器按「立即匯入」。
+## 開發
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Open-Viewer.ps1
+.\runtime\python\python.exe -X utf8 -m unittest discover tests
 ```
 
-在檢視器選聊天室搜尋。也可問 Codex 或 Claude Code「到 LINE 查『測試專案』在 2025 年 1 月 7 日提到的『交付』，附上時間和訊息編號」。MCP 日期以匯出當地日期為準，查詢的結束日期不含當日。
+測試只用合成資料。`src\line_source.py` 讀取 LINE，`src\local_archive.py` 負責同步，`src\archive_assets.py` 處理圖片，`src\line_mcp_server.py` 提供 AI 查詢。
 
-## 資料不足
+2026 年 11 月的第一版只能匯入「儲存聊天」的文字檔，保留在 Git 歷史裡。兩版的紀錄不互通。
 
-- **沒有紀錄**：按「立即匯入」，確認檔案小於等於 32 MiB，採 UTF-8 或帶 BOM 的 UTF-16，且格式如下。欄位以 Tab 分隔。
-- **時間缺漏**：在 LINE 載入更早訊息後重新匯出。桌面版只匯出目前可顯示的歷史。
-- **搜尋不到**：先清空關鍵字確認聊天室有資料，再試較短的字詞。封存只涵蓋已匯入的文字，媒體、OCR 與收回狀態不在支援範圍。
+## 聲明
 
-```text
-2025/01/07 (Tue)
-09:00	示範甲	交付時間為週五。
-```
+這是獨立專案，與 LINE 或 LY Corporation 無關，依 [MIT 授權](LICENSE)按現狀提供。使用到的其他專案列在 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。
 
-## 管理與解除安裝
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Manage-Service.ps1 -Action Status
-```
-
-將 `Status` 改為 `Stop`、`Start` 或 `Uninstall` 可暫停、恢復或移除背景工作。解除安裝時，另執行 `codex mcp remove line-export-archive` 或 `claude mcp remove --scope user line-export-archive`，再刪除專案。封存及匯出檔保留在 `%LOCALAPPDATA%\LineExportArchive`。
-
-## LINE 規範與免責聲明
-
-這是研究如何透過 Skill 與 MCP 查詢本機 LINE 文字匯出的獨立專案，與 LINE 或 LY Corporation 無隸屬關係。請遵守適用法律與 LINE 條款，只處理有權使用的聊天紀錄。MCP 回傳片段會進入所用 AI 工具的模型上下文，敏感紀錄請用本機檢視器。
-
-專案依 MIT 授權按現狀提供。匯出範圍取決於 LINE 當下可顯示的訊息。請在使用查詢結果前核對原始紀錄。
-
-[LINE 通用服務條款](https://terms.line.me/line_terms?lang=zh-Hant) · [臺灣聊天服務特別條款](https://terms.line.me/line_terms_notice?lang=zh-Hant) · [LY Corporation 隱私權政策](https://www.lycorp.co.jp/zh-TW/company/privacypolicy/) · [MIT 授權](LICENSE)
+[LINE 通用服務條款](https://terms.line.me/line_terms?lang=zh-Hant) · [LY Corporation 隱私權政策](https://www.lycorp.co.jp/zh-TW/company/privacypolicy/)
