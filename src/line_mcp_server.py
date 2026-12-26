@@ -15,7 +15,7 @@ KINDS = {0: "text", 1: "image", 2: "video", 3: "audio", 6: "location", 7: "stick
 FOREVER = 2**62
 MATCH = """(instr(lower(m._text),lower(:{0})) OR m._id IN (
     SELECT message_id FROM message_ocr WHERE instr(lower(text),lower(:{0}))))"""
-ROWS = """SELECT m._id,m._createdTime,m._text,m._contentType,m._contentMetadata,o.text AS ocr,s.state,s.current_version,
+ROWS = """SELECT m._id,m._createdTime,m._text,m._contentType,m._contentMetadata,m._contentInfo,o.text AS ocr,s.state,s.current_version,
     s.last_verified_at,s.missing_since,COALESCE(c._displayName,s.sender_name,m._from) AS sender
   FROM (SELECT * FROM _message m WHERE _chatId=:chat AND _createdTime>=:since AND _createdTime<:until
         AND (_createdTime,_id)>(:time,:id) AND {} ORDER BY _createdTime,_id LIMIT :limit) m
@@ -62,7 +62,7 @@ def describe(row, synced_at, words):
             "archive_state": row["state"], "version_count": row["current_version"], "missing_since_ms": row["missing_since"],
             "last_verified_at_ms": row["last_verified_at"] if row["missing_since"] else synced_at}
     if item["type"] == "file":
-        item["filename"] = meta.get("FILE_NAME") or meta.get("fileName")
+        item["filename"] = meta.get("FILE_NAME") or obj(row["_contentInfo"]).get("fileName")
     if item["type"] == "link":
         item |= {"url": meta.get("url") or meta.get("linkUrl"), "title": meta.get("title"), "description": meta.get("desc")}
     if words:

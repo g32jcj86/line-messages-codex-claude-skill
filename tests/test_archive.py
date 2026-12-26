@@ -120,7 +120,7 @@ class ArchiveTest(unittest.TestCase):
         self.put("2", "補回來的舊訊息", 200), self.sync()
         self.assertEqual(self.state("2"), ("normal", 1))
 
-    def test_image_arrives_late_and_old_snapshot_is_not_an_edit(self):
+    def test_image_arrives_late_and_is_not_an_edit(self):
         from PIL import Image
         meta = {"OID": "x", "FILE_SIZE": "10"}
         self.put("1", None, kind=1, meta=meta), self.sync()
@@ -136,13 +136,6 @@ class ArchiveTest(unittest.TestCase):
         images = self.page(mode="images")["messages"][0]["images"]
         self.assertEqual({i["role"] for i in images}, {"thumbnail_image", "original_image"})
         self.assertTrue(all((self.root / i["path"]).is_file() and i["isCurrent"] for i in images))
-        self.assertEqual((self.state("1"), self.events("1")), (("normal", 1), []))
-        base = json.dumps({"text": None, "content_type": 1, "sender_id": "a", "sent_at_ms": NOW}, ensure_ascii=False, sort_keys=True)
-        digest = hashlib.sha256(base.encode()).hexdigest()
-        self.db.execute("UPDATE message_versions SET snapshot=?,content_hash=?", (base, digest))
-        self.db.execute("UPDATE message_state SET current_hash=?", (digest,))
-        self.db.commit()
-        self.sync()
         self.assertEqual((self.state("1"), self.events("1")), (("normal", 1), []))
 
     def test_encrypted_original_is_found_by_size_and_key(self):
@@ -233,6 +226,36 @@ class ArchiveTest(unittest.TestCase):
         image = self.page()["messages"][0]["images"][0]
         self.assertEqual((image["role"], (self.root / image["path"]).read_bytes()), ("original_image", data))
 
+    def test_files_are_saved_by_extension(self):
+        for name in ("報價.PDF", "a.zip", "換過.pdf"):
+            (self.root / name).write_bytes(b"x" * 9)
+        self.put("0"), self.sync()
+        for identity, name, size in ("1", "報價.PDF", 9), ("2", "a.zip", 9), ("3", "換過.pdf", 5):
+            self.put(identity, None, kind=14, age_days=30, meta={"FILE_SIZE": str(size)}, info={"fileName": name})
+        self.sync()
+        self.assertEqual([m["fileName"] for m in self.page()["messages"][:3]], ["報價.PDF", "a.zip", "換過.pdf"])
+        for identity, name, size in ("1", "報價.PDF", 9), ("2", "a.zip", 9), ("3", "換過.pdf", 5):
+            self.put(identity, None, kind=14, age_days=30, meta={"FILE_SIZE": str(size)},
+                     info={"fileName": name, "downloadedPath": str(self.root / name)})
+        with mock.patch.dict(CONFIG, {"file_extensions": ["pdf"]}):
+            self.sync()
+        self.assertEqual([m["id"] for m in self.page()["messages"] if m["hasFile"]], ["1"])
+        saved = self.root / viewer.file_path("1")
+        self.assertEqual((saved.name.split("_")[1], saved.read_bytes()), ("報價.PDF", b"x" * 9))
+        self.assertEqual(dict(viewer.file_types()), {"pdf": 2, "zip": 1})
+
+    def test_settings_accept_only_plain_extensions(self):
+        import desktop_viewer
+        (self.root / "config").mkdir()
+        target = self.root / "config/archive-settings.json"
+        target.write_text("{}")
+        payload = {**CONFIG, "poll_seconds": 10, "ocr_enabled": True, "file_extensions": ["pdf", "7z"]}
+        bridge = desktop_viewer.SettingsBridge(self.root, sync=lambda wait: {})
+        bridge.save_settings(payload)
+        self.assertEqual(json.loads(target.read_text("utf-8"))["file_extensions"], ["pdf", "7z"])
+        with self.assertRaises(ValueError):
+            bridge.save_settings({**payload, "file_extensions": ["../x"]})
+
     def test_sticker_emoji_and_reactions(self):
         from PIL import Image
         package = "a" * 24
@@ -257,7 +280,8 @@ class ArchiveTest(unittest.TestCase):
         tables = ("_message", "message_state", "message_versions", "message_events")
         dump = lambda db: [db.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall() for t in tables]
         before = dump(self.db)
-        self.db.executescript("""DROP TABLE sync_marks; DROP INDEX message_scan; DROP INDEX message_changes; PRAGMA user_version=0;
+        self.db.executescript("""ALTER TABLE message_versions ADD COLUMN content_hash TEXT; ALTER TABLE message_state ADD COLUMN current_hash TEXT;
+            INSERT INTO message_versions VALUES ('1',1,'{}',5,'h'); DROP TABLE sync_marks; DROP INDEX message_scan; DROP INDEX message_changes; PRAGMA user_version=0;
             CREATE INDEX archive_chat_time ON _message(_chatId,_createdTime,_id); CREATE TABLE sync_checkpoints (x);
             INSERT INTO message_reactions VALUES ('1','[]',1),('2','[{"text":"x"}]',1);""")
         self.db.close()

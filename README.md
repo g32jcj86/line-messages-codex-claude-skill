@@ -44,7 +44,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Setup.ps1 -Client 
 | 從這台電腦傳出的圖片 | 在 LINE 刪掉暫存檔前先存下。 |
 | 較舊的圖片 | 早期訊息使用另一種加密格式，目前無法解開。 |
 | 影片 | 15 秒以內。 |
-| 其他檔案 | 只記檔名。 |
+| 其他檔案 | 在「設定」選擇副檔名後，保存你在電腦版 LINE 下載過的檔案，以及從這台電腦傳出的檔案；沒選的只記檔名。 |
 
 ## 管理與移除
 

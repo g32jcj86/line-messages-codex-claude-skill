@@ -60,6 +60,7 @@
     let iToastTimer = 0;
     let liveProgress = null;
     let progressPending = false;
+    let fileTypes = [];
     function mergeProgressChats() {
         if (!state.data) { return; }
         for (const item of liveProgress?.chat_progress || []) {
@@ -164,6 +165,22 @@
         });
         if (!list.children.length) { list.append(make("p", "field-help", "沒有符合的可選對象；請先同步更新名稱清單。")); }
     }
+    const fileExtensions = () => splitNames(byId("settingFiles").value.toLowerCase()).map(strName => strName.replace(/^[*.]+/, "")).filter(Boolean);
+    function renderFileTypes() {
+        const selected = new Set(fileExtensions());
+        byId("fileTypeList").replaceChildren(...fileTypes.map(([strType, iCount]) => {
+            const label = make("label", "catalog-option"), input = make("input");
+            input.type = "checkbox";
+            input.checked = selected.has(strType);
+            input.addEventListener("change", () => {
+                const types = new Set(fileExtensions());
+                if (input.checked) { types.add(strType); } else { types.delete(strType); }
+                byId("settingFiles").value = [...types].join(", ");
+            });
+            label.append(input, make("span", "", strType + "（" + iCount + " 個）"));
+            return label;
+        }));
+    }
     function applyIcons() {
         function icon(strKind) {
             const image = make("img", "ui-icon");
@@ -176,7 +193,7 @@
             const node = document.querySelector(strSelector);
             if (node) { node.replaceChildren(icon(strKind)); }
         });
-        document.querySelectorAll("[data-close-dialog], #closeSearch, #closeInfo").forEach(node => node.replaceChildren(icon("close")));
+        document.querySelectorAll(".icon-button[data-close-dialog], #closeSearch, #closeInfo").forEach(node => node.replaceChildren(icon("close")));
         document.querySelector(".brand").replaceChildren(icon("app"), make("span", "", "LOCAL"));
         byId("jumpLatest").replaceChildren(icon("down"));
     }
@@ -422,7 +439,14 @@
             picture.addEventListener("click", () => openImage(message, image));
             picture.addEventListener("keydown", event => { if (event.key === "Enter") { openImage(message, image); } });
             bubble.append(picture);
-        } else { putEmojiText(bubble, messageText(message), state.strMessageQuery, message.emojis || []); }
+        } else {
+            putEmojiText(bubble, messageText(message), state.strMessageQuery, message.emojis || []);
+            if (message.hasFile) {
+                const open = make("button", "message-state-label", "開啟所在資料夾");
+                open.addEventListener("click", () => hostCall("show_file", { message_id: message.id }).catch(error => toast(error.message)));
+                bubble.append(make("br"), open);
+            }
+        }
         line.append(bubble, make("time", "message-time", formatTime(message.time)));
         body.append(line);
         if (message.reactions?.length) {
@@ -589,6 +613,9 @@
         byId("settingsError").textContent = "";
         byId("catalogSearch").value = "";
         renderCatalog();
+        byId("settingFiles").value = (settings.fileExtensions || []).join(", ");
+        renderFileTypes();
+        hostCall("file_types").then(types => { fileTypes = types; renderFileTypes(); }).catch(() => {});
         byId("settingsDialog").showModal();
     }
     function splitNames(strText) { return [...new Set(strText.split(/[\n,，]+/).map(strName => strName.trim()).filter(Boolean))]; }
@@ -601,7 +628,7 @@
         try {
             state.isSyncing = true;
             renderStatus();
-            const result = await hostCall("save_settings", { enabled: byId("settingEnabled").checked, chat_names: names, chat_name_keywords: keywords, poll_seconds: Number(byId("settingInterval").value), save_images: byId("settingImages").checked, ocr_enabled: byId("settingOCR").checked });
+            const result = await hostCall("save_settings", { enabled: byId("settingEnabled").checked, chat_names: names, chat_name_keywords: keywords, poll_seconds: Number(byId("settingInterval").value), save_images: byId("settingImages").checked, ocr_enabled: byId("settingOCR").checked, file_extensions: [...new Set(fileExtensions())] });
             byId("settingsDialog").close();
             loadData(true);
             toast(result.sync?.state === "synced" ? "已儲存並同步" : result.sync?.state === "queued" ? "設定已儲存，正在背景同步；資料較多時需要一些時間" : "設定已儲存");
@@ -613,6 +640,7 @@
     applyIcons();
     byId("catalogSearch").addEventListener("input", renderCatalog);
     byId("settingNames").addEventListener("input", renderCatalog);
+    byId("settingFiles").addEventListener("input", renderFileTypes);
     window.addEventListener("archive-host-ready", () => { window.LINE_ARCHIVE_HOST_READY = true; refreshProgress(); loadData(); });
     byId("chatSearch").addEventListener("input", event => {
         state.strChatQuery = event.target.value.trim();

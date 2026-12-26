@@ -36,11 +36,11 @@ CREATE TABLE IF NOT EXISTS archive_chats (
 CREATE TABLE IF NOT EXISTS chat_catalog (chat_id TEXT PRIMARY KEY, name TEXT, type TEXT);
 CREATE TABLE IF NOT EXISTS sync_marks (chat_id TEXT PRIMARY KEY, last_rowid INTEGER NOT NULL, full_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS message_state (
-  message_id TEXT PRIMARY KEY, current_hash TEXT NOT NULL, current_version INTEGER NOT NULL, state TEXT NOT NULL,
+  message_id TEXT PRIMARY KEY, current_version INTEGER NOT NULL, state TEXT NOT NULL,
   is_self INTEGER, sender_name TEXT, source_revision TEXT, source_type TEXT, source_status TEXT,
   observed_at INTEGER NOT NULL, last_verified_at INTEGER, missing_since INTEGER, evidence TEXT);
 CREATE TABLE IF NOT EXISTS message_versions (
-  message_id TEXT NOT NULL, version INTEGER NOT NULL, snapshot TEXT NOT NULL, content_hash TEXT NOT NULL,
+  message_id TEXT NOT NULL, version INTEGER NOT NULL, snapshot TEXT NOT NULL,
   observed_at INTEGER NOT NULL, PRIMARY KEY(message_id,version));
 CREATE TABLE IF NOT EXISTS message_events (
   event_id INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT NOT NULL, event_type TEXT NOT NULL,
@@ -90,8 +90,6 @@ def open_archive(path=None):
             db.execute(f"DROP TABLE IF EXISTS {table}")
         db.execute("DELETE FROM message_reactions WHERE payload='[]'")
         db.commit()
-        db.execute("VACUUM")
-        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         db.execute("PRAGMA user_version=1")
     if db.execute("PRAGMA user_version").fetchone()[0] < 2:
         # 舊版漏掉沒有記錄位置的縮圖與另存的原圖；重試一次並完整核對。
@@ -100,6 +98,16 @@ def open_archive(path=None):
         db.execute("UPDATE sync_marks SET full_at=0")
         db.execute("PRAGMA user_version=2")
         db.commit()
+    if db.execute("PRAGMA user_version").fetchone()[0] < 3:
+        # 沒改過的訊息，快照和雜湊都能從 _message 算回來；只留真的編輯過的版本。
+        db.execute("DELETE FROM message_versions WHERE message_id IN (SELECT message_id FROM message_state WHERE current_version=1)")
+        for table, column in ("message_versions", "content_hash"), ("message_state", "current_hash"):
+            if db.execute("SELECT 1 FROM pragma_table_info(?) WHERE name=?", (table, column)).fetchone():
+                db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        db.commit()
+        db.execute("VACUUM")
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        db.execute("PRAGMA user_version=3")
     return db
 
 
@@ -128,8 +136,7 @@ def snapshot(row):
     if row["_contentType"] == 1:
         metadata = obj(row["_contentMetadata"])
         result["media_identity"] = {key: metadata.get(key) for key in ("OID", "FILE_SIZE", "MEDIA_CONTENT_INFO")}
-    encoded = json.dumps(result, ensure_ascii=False, sort_keys=True)
-    return encoded, hashlib.sha256(encoded.encode()).hexdigest()
+    return json.dumps(result, ensure_ascii=False, sort_keys=True)
 
 
 def unsend_evidence(row):
@@ -144,35 +151,25 @@ def unsend_evidence(row):
     return None
 
 
-def raw_key(row):
-    return hash((row["_contentMetadata"], row["_contentInfo"], row["_from"], row["_createdTime"]))
-
-
-KNOWN = """SELECT m._id,s.current_hash,s.current_version,s.state,s.source_revision,
-    m._contentMetadata,m._contentInfo,m._from,m._createdTime FROM _message m JOIN message_state s ON s.message_id=m._id """
-
-
 def known_rows(db, where, args):
-    return {r[0]: (r[1], r[2], r[3], r[4], hash(r[5:9])) for r in db.execute(KNOWN + where, args)}
+    """{訊息: (版本, 狀態, 來源修訂, 保存欄位的雜湊)}"""
+    return {r[0]: (*r[1:4], hash(r[4:])) for r in db.execute(f"""SELECT m._id,s.current_version,s.state,s.source_revision,
+        {','.join('m.' + field for field in FIELDS[2:8])} FROM _message m JOIN message_state s ON s.message_id=m._id {where}""", args)}
 
 
-def store(db, row, old, encoded, digest, now, own_mid, contacts):
+def store(db, row, old, now, own_mid, contacts):
     """寫入一則新增或有變的訊息，並記下觀察到的異動。"""
     identity, revision = row["_id"], None if row["_rev"] is None else str(row["_rev"])
     event = lambda kind, evidence: db.execute(
         "INSERT INTO message_events(message_id,event_type,observed_at,evidence) VALUES (?,?,?,?)",
         (identity, kind, now, evidence))
-    before, version, state, old_revision = old[:4] if old else (None, 1, "normal", None)
-    if old and before != digest and version == 1 and row["_contentType"] == 1:
-        # 舊版快照沒有媒體識別；只補上欄位，不當成編輯。
-        base = json.loads(db.execute("SELECT snapshot FROM message_versions WHERE message_id=? AND version=1",
-                                     (identity,)).fetchone()[0])
-        current = json.loads(encoded)
-        if "media_identity" not in base and base == {k: v for k, v in current.items() if k != "media_identity"}:
-            db.execute("UPDATE message_versions SET snapshot=?,content_hash=? WHERE message_id=? AND version=1",
-                       (encoded, digest, identity))
-            before = digest
-    if old and before != digest:
+    version, state, old_revision = old[:3] if old else (1, "normal", None)
+    stored = old and dict(zip((*FIELDS[:8], "first_seen"), db.execute(
+        f"SELECT {','.join(FIELDS[:8])},first_seen FROM _message WHERE _id=?", (identity,)).fetchone()))
+    if old and snapshot(stored) != snapshot(row):
+        save_version = "INSERT OR IGNORE INTO message_versions VALUES (?,?,?,?)"
+        db.execute(save_version, (identity, version, snapshot(stored), stored["first_seen"]))
+        db.execute(save_version, (identity, version + 1, snapshot(row), now))
         version, state = version + 1, "edited"
         event("content_changed", "observed_content_difference")
         if row["_contentType"] == 1:
@@ -191,32 +188,31 @@ def store(db, row, old, encoded, digest, now, own_mid, contacts):
         db.execute("UPDATE media_sync SET attempted_at=0 WHERE message_id=? AND state!='original_saved'", (identity,))
     evidence = unsend_evidence(row)
     if evidence:
-        if not old or old[2] != "unsent":
+        if not old or old[1] != "unsent":
             event("unsent_confirmed", evidence)
         state = "unsent"
     db.execute("""INSERT INTO _message VALUES (?,?,?,?,?,?,?,?,?,?,1) ON CONFLICT(_id) DO UPDATE SET
         _from=excluded._from,_createdTime=excluded._createdTime,_text=excluded._text,_contentType=excluded._contentType,
         _contentMetadata=excluded._contentMetadata,_contentInfo=excluded._contentInfo,last_seen=excluded.last_seen,
         source_present=1""", (*(row[key] for key in FIELDS[:8]), now, now))
-    db.execute("INSERT OR IGNORE INTO message_versions VALUES (?,?,?,?,?)", (identity, version, encoded, digest, now))
     sender, text = row["_from"], lambda value: None if value is None else str(value)
-    db.execute("""INSERT INTO message_state VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL,?) ON CONFLICT(message_id) DO UPDATE SET
-        current_hash=excluded.current_hash,current_version=excluded.current_version,state=excluded.state,
+    db.execute("""INSERT INTO message_state VALUES (?,?,?,?,?,?,?,?,?,?,NULL,?) ON CONFLICT(message_id) DO UPDATE SET
+        current_version=excluded.current_version,state=excluded.state,
         is_self=COALESCE(excluded.is_self,is_self),sender_name=COALESCE(excluded.sender_name,sender_name),
         source_revision=excluded.source_revision,source_type=excluded.source_type,source_status=excluded.source_status,
         observed_at=excluded.observed_at,last_verified_at=excluded.last_verified_at,missing_since=NULL,
         evidence=excluded.evidence""",
-        (identity, digest, version, state, int(sender == own_mid) if sender and own_mid else None, contacts.get(sender),
+        (identity, version, state, int(sender == own_mid) if sender and own_mid else None, contacts.get(sender),
          revision, text(row["_type"]), text(row["_status"]), now, now, evidence))
 
 
 def sync_chat(source, db, chat_id, now, own_mid, contacts):
-    """近 48 小時與新增列每輪核對；整個聊天室每天核對一次。傳回 (新增數, 是否完整核對)。"""
+    """近 48 小時、新增列與檔案（可能隔很久才下載）每輪核對；整個聊天室每天核對一次。傳回 (新增數, 是否完整核對)。"""
     mark = db.execute("SELECT last_rowid,full_at FROM sync_marks WHERE chat_id=?", (chat_id,)).fetchone()
     full = not mark or now - mark[1] >= DAY
     newest = next(iter(source.execute("SELECT MAX(_createdTime) AS t FROM _message WHERE _chatId=?", (chat_id,))))["t"]
     since = -1 if full else (newest or now) - RECENT
-    where, args = ("", ()) if full else (" AND (rowid>? OR _createdTime>=?)", (mark[0], since))
+    where, args = ("", ()) if full else (" AND (rowid>? OR _createdTime>=? OR _contentType=14)", (mark[0], since))
     query = f"SELECT rowid AS n,{','.join(FIELDS)} FROM _message WHERE _chatId=?{where}"
     known = known_rows(db, "WHERE m._chatId=? AND m._createdTime>=?", (chat_id, since))
     held = dict(db.execute("""SELECT r.message_id,r.payload FROM _message m CROSS JOIN message_reactions r
@@ -226,11 +222,10 @@ def sync_chat(source, db, chat_id, now, own_mid, contacts):
         for row in source.execute(query, (chat_id, *args)):
             identity, last_rowid = row["_id"], max(last_rowid, row["n"])
             old = known.pop(identity, None) or (not full and known_rows(db, "WHERE m._id=?", (identity,)).get(identity))
-            encoded, digest = snapshot(row)
-            if not (old and old[0] == digest and old[4] == raw_key(row) and old[2] != "source_missing"
-                    and old[3] == (None if row["_rev"] is None else str(row["_rev"]))
-                    and (old[2] == "unsent" or not unsend_evidence(row))):
-                store(db, row, old, encoded, digest, now, own_mid, contacts)
+            if not (old and old[3] == hash(tuple(row[field] for field in FIELDS[2:8])) and old[1] != "source_missing"
+                    and old[2] == (None if row["_rev"] is None else str(row["_rev"]))
+                    and (old[1] == "unsent" or not unsend_evidence(row))):
+                store(db, row, old, now, own_mid, contacts)
                 added += not old
             payload = reactions(row["_reactions"], row["_reactionStatus"], ROOT)
             if payload != held.pop(identity, None):
@@ -239,7 +234,7 @@ def sync_chat(source, db, chat_id, now, own_mid, contacts):
                 else:
                     db.execute("DELETE FROM message_reactions WHERE message_id=?", (identity,))
         for identity, old in known.items():
-            if old[2] not in ("source_missing", "unsent"):
+            if old[1] not in ("source_missing", "unsent"):
                 db.execute("""UPDATE message_state SET state='source_missing',missing_since=?,last_verified_at=?,
                     evidence='not_present_in_source_snapshot' WHERE message_id=?""", (now, now, identity))
                 db.execute("UPDATE _message SET source_present=0 WHERE _id=?", (identity,))
@@ -284,7 +279,8 @@ def sync_once(source, config, db, opened_after=None):
         db.executemany("""INSERT INTO _contact VALUES (?,?,NULL) ON CONFLICT(_mid) DO UPDATE SET _displayName=excluded._displayName
             WHERE _displayName IS NOT excluded._displayName""", [(mid, contacts.get(mid) or mid) for mid in senders])
     write_status({"state": "syncing", "chat_progress": progress})
-    save_assets(db, ROOT, 0 if any_full else now - 7 * DAY, now, config["save_images"], opened_after)
+    save_assets(db, ROOT, 0 if any_full else now - 7 * DAY, now, config["save_images"], opened_after,
+                config.get("file_extensions", ()))
     for item in progress:
         item["stage"] = "complete"
     count = lambda sql: dict(db.execute(sql))

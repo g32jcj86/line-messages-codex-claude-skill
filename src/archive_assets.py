@@ -297,7 +297,35 @@ def save_clip(db, root, row, now):
                        (row["_id"], "gif" if gif else "video", saved and saved[0], seconds, state))
 
 
-def save_assets(db, root, since, now, images, opened_after=None):
+def save_files(db, root, extensions):
+    """複製 LINE 已下載或從這台電腦傳出的檔案；大小要和訊息記載的相同，只收選定的副檔名。"""
+    for identity, metadata, info, text in db.execute("""SELECT _id,_contentMetadata,_contentInfo,_text FROM _message
+            WHERE _contentType=14 AND _chatId IN (SELECT chat_id FROM sync_marks)
+              AND _id NOT IN (SELECT message_id FROM media_items)""").fetchall():
+        meta, info = obj(metadata), obj(info)
+        name, size = str(meta.get("FILE_NAME") or info.get("fileName") or text or ""), int(meta.get("FILE_SIZE") or 0)
+        if Path(name).suffix[1:].lower() not in extensions:
+            continue
+        for path in (Path(info[key]) for key in ("downloadedPath", "originalPath", "path") if info.get(key)):
+            try:
+                if not size or not path.is_file() or path.stat().st_size != size:
+                    continue
+                with open(path, "rb") as file:
+                    digest = hashlib.file_digest(file, "sha256").hexdigest()
+                clean = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name)[-100:].rstrip(". ")
+                relative = f"data/files/{digest[:12]}_{clean}"
+                target = Path(root) / relative
+                target.parent.mkdir(exist_ok=True)
+                shutil.copyfile(path, target.with_name(digest + ".tmp"))
+                os.replace(target.with_name(digest + ".tmp"), target)
+            except OSError:  # 檔案正被其他程式鎖住，下次同步再試。
+                continue
+            with db:
+                db.execute("INSERT INTO media_items VALUES (?,'file',?,NULL,'saved')", (identity, relative))
+            break
+
+
+def save_assets(db, root, since, now, images, opened_after=None, extensions=()):
     """補齊 since 之後、還沒保存的媒體；opened_after 之後才在 LINE 點開的舊圖也一併補上原圖。"""
     for cached in (sticker, emoji, by_size, by_head, chat_folders):
         cached.cache_clear()
@@ -331,3 +359,4 @@ def save_assets(db, root, since, now, images, opened_after=None):
     for row in rows("2,14", ",i.state AS media", """LEFT JOIN media_items i ON i.message_id=m._id
             WHERE COALESCE(i.state,'pending')='pending'"""):
         save_clip(db, root, row, now)
+    save_files(db, root, set(extensions) - {"gif"})  # GIF 已當成圖片保存。

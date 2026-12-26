@@ -2,6 +2,8 @@
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 import threading
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
@@ -49,7 +51,7 @@ class SettingsBridge:
         self._opener = opener or os.startfile
 
     def save_settings(self, payload):
-        fields = {'enabled','chat_names','chat_name_keywords','poll_seconds','save_images','ocr_enabled'}
+        fields = {'enabled','chat_names','chat_name_keywords','poll_seconds','save_images','ocr_enabled','file_extensions'}
         if not isinstance(payload,dict) or set(payload) != fields:
             raise ValueError('設定欄位不正確')
         for field in ('enabled','save_images','ocr_enabled'):
@@ -63,6 +65,9 @@ class SettingsBridge:
             if not isinstance(values,list) or len(values)>100 or any(not isinstance(v,str) or not v.strip() or len(v)>128 or '\x00' in v for v in values):
                 raise ValueError('名稱格式不正確')
             clean[field] = list(dict.fromkeys(v.strip() for v in values))
+        extensions = payload['file_extensions']
+        if not isinstance(extensions,list) or len(extensions)>100 or any(not isinstance(v,str) or not re.fullmatch('[a-z0-9]{1,10}',v) for v in extensions):
+            raise ValueError('副檔名只能是英文字母和數字，例如 pdf、docx')
         with self._lock:
             target = self._root/'config/archive-settings.json'
             previous = json.loads(target.read_text(encoding='utf-8-sig'))
@@ -80,6 +85,16 @@ class SettingsBridge:
 
     def viewer_messages(self, payload):
         return viewer_queries.messages(payload)
+
+    def file_types(self):
+        return viewer_queries.file_types()
+
+    def show_file(self, payload):
+        path = self._root/viewer_queries.file_path(payload['message_id'])
+        if not path.is_file():
+            raise ValueError('找不到已保存的檔案')
+        # 只開啟所在資料夾並選取，不直接執行別人傳來的檔案。
+        subprocess.Popen(f'explorer /select,"{path}"')
 
     def sync_now(self):
         return self._sync()
@@ -205,6 +220,10 @@ def main():
                             result=api.viewer_messages(payload)
                         elif action=='get_progress':
                             result=api.get_progress()
+                        elif action=='file_types':
+                            result=api.file_types()
+                        elif action=='show_file':
+                            result=api.show_file(payload)
                         elif action=='open_external':
                             result=api.open_external(payload)
                         else:

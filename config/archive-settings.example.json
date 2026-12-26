@@ -4,5 +4,6 @@
   "chat_name_keywords": [],
   "poll_seconds": 10,
   "save_images": true,
-  "ocr_enabled": true
+  "ocr_enabled": true,
+  "file_extensions": []
 }

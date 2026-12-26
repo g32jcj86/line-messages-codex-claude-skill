@@ -53,6 +53,9 @@
             <div class="settings-columns"><label class="field-label">定時同步<select id="settingInterval"><option value="3600">每小時一次</option><option value="1800">每 30 分鐘</option><option value="900">每 15 分鐘</option><option value="300">每 5 分鐘</option><option value="10">即時（10 秒內）</option></select></label><label class="toggle-row compact"><span><strong>保存傳送的圖片</strong></span><input id="settingImages" type="checkbox" role="switch"></label></div>
 
             <label class="toggle-row"><span><strong>離線圖片 OCR</strong></span><input id="settingOCR" type="checkbox" role="switch"></label>
+            <label class="field-label" for="settingFiles">要保存的檔案副檔名</label><input class="catalog-search" id="settingFiles" type="text" placeholder="例如 pdf, docx；留空就不保存檔案" autocomplete="off">
+            <div class="catalog-picker" id="fileTypeList" aria-label="聊天室中出現過的副檔名"></div>
+            <p class="field-help">會保存你在電腦版 LINE 下載過的檔案，以及從這台電腦傳出的檔案。</p>
             <div id="settingsError" class="form-error" role="alert"></div>
             <footer class="dialog-actions"><button type="button" class="secondary-button" data-close-dialog>取消</button><button type="submit" class="primary-button" id="saveSettings">儲存並同步</button></footer>
         </form>
