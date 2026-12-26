@@ -30,6 +30,9 @@
             state.hits = [];
             byId("previousHit").disabled = byId("nextHit").disabled = true;
             byId("chatTitle").textContent = chat.name;
+            setAvatar(byId("headerAvatar"), chat.name, chat.avatar);
+            byId("chatSubtitle").textContent = "已保存 " + savedCount(chat).toLocaleString() + " 則";
+            renderProgress();
             byId("searchCount").textContent = query ? "正在搜尋全部紀錄…" : "";
             container.replaceChildren(make("div", "list-empty", "正在讀取紀錄…"));
         }
@@ -459,10 +462,6 @@
         const page = chat.page;
         const container = byId("messages");
         const iOldTop = container.scrollTop;
-        byId("chatTitle").textContent = chat.name;
-        setAvatar(byId("headerAvatar"), chat.name, chat.avatar);
-        byId("chatSubtitle").textContent = "已保存 " + savedCount(chat).toLocaleString() + " 則";
-        renderProgress();
         byId("rangeLabel").textContent = formatTime(chat.messages[0]?.time, true).split(" ")[0] + " — " + formatTime(chat.latestTime, true).split(" ")[0];
         container.replaceChildren();
         state.hits = state.strMessageQuery ? chat.messages.filter(message => searchableText(message).toLocaleLowerCase().includes(state.strMessageQuery.toLocaleLowerCase())) : [];

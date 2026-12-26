@@ -93,7 +93,21 @@ def open_archive(path=None):
         db.execute("VACUUM")
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         db.execute("PRAGMA user_version=1")
+    if db.execute("PRAGMA user_version").fetchone()[0] < 2:
+        # 舊版漏掉沒有記錄位置的縮圖與另存的原圖；重試一次並完整核對。
+        db.execute("""UPDATE media_sync SET attempted_at=0 WHERE state!='original_saved' AND message_id IN (
+            SELECT _id FROM _message WHERE _contentType=1 AND _contentInfo LIKE '%keyMaterial%')""")
+        db.execute("UPDATE sync_marks SET full_at=0")
+        db.execute("PRAGMA user_version=2")
+        db.commit()
     return db
+
+
+def warm():
+    """循序讀一遍封存檔放進系統快取。傳統硬碟冷讀一頁訊息要數秒，讀過之後是幾毫秒。"""
+    with open(DATABASE, "rb") as file:
+        while file.read(1 << 24):
+            pass
 
 
 def write_status(data):
@@ -298,6 +312,7 @@ def run_worker(once=False):
     if kernel.GetLastError() == 183:
         return
     db, key, done, full_due, opened = open_archive(), None, None, 0, time.time() * 1000 - DAY
+    warm()
     db_path = json.loads((ROOT / "config/mcp-access.json").read_text(encoding="utf-8-sig"))["db_path"]
     while True:
         config = load_config()

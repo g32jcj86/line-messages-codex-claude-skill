@@ -1,6 +1,7 @@
 """給 AI 工具用的唯讀 MCP：只查已保存的紀錄，不讀 LINE 本身，也沒有任何修改功能。"""
 from datetime import datetime
 import json
+import threading
 
 from mcp.server.fastmcp import FastMCP
 
@@ -147,4 +148,5 @@ def line_read_archive(chat_name: str, since: str, until: str, limit: int = 50, c
 
 
 if __name__ == "__main__":
+    threading.Thread(target=archive.warm, daemon=True).start()
     mcp.run()

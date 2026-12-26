@@ -200,6 +200,26 @@ class ArchiveTest(unittest.TestCase):
         archive.sync_once(self.source, CONFIG, self.db, NOW - 1000)
         self.assertEqual(self.page()["messages"][1]["images"][0]["role"], "original_image")
 
+    def test_thumbnail_without_a_path_is_found_by_key(self):
+        folder = self.line / "Cache" / ("ab" * 20) / hashlib.sha1(b"a").hexdigest() / "m/x"
+        folder.mkdir(parents=True)
+        (folder / "thumb").write_bytes(self.encrypted("green"))
+        (folder / "other").write_bytes(self.encrypted("red"))
+        self.source.execute("UPDATE _message SET _contentMetadata='{\"FILE_SIZE\": \"999999\"}'")
+        self.source.execute("DELETE FROM _message WHERE _id='red'")
+        self.sync()
+        self.assertEqual([i["role"] for i in self.page()["messages"][0]["images"]], ["thumbnail_image"])
+
+    def test_picture_downloaded_outside_the_cache_is_saved(self):
+        from PIL import Image
+        saved = self.root / "Downloads.png"
+        Image.new("RGB", (6, 6), "blue").save(saved)
+        for identity, size in ("same", saved.stat().st_size), ("replaced", 5):
+            self.put(identity, None, kind=1, meta={"FILE_SIZE": str(size)}, info={"downloadedPath": str(saved)})
+        self.sync()
+        self.assertEqual({m["id"]: [i["role"] for i in m["images"]] for m in self.page()["messages"]},
+                         {"same": ["original_image"], "replaced": []})
+
     def test_sent_file_is_kept_after_line_deletes_it(self):
         from PIL import Image
         sent = self.line / "Cache/acc/tmp/shot.jpg"

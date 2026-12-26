@@ -123,13 +123,16 @@ def reactions(raw, status, root):
     return json.dumps(list(groups.values()), ensure_ascii=False) if groups else None
 
 
+def cipher(material):
+    """傳回（驗證金鑰, 串流加解密器）。"""
+    derived = HKDF(algorithm=hashes.SHA256(), length=76, salt=None, info=b"FileEncryption").derive(base64.b64decode(material))
+    return derived[32:64], Cipher(algorithms.AES(derived[:32]), modes.CTR(derived[64:] + bytes(4))).decryptor()
+
+
 def decrypt(data, material):
-    key = base64.b64decode(material)
-    derived = HKDF(algorithm=hashes.SHA256(), length=76, salt=None, info=b"FileEncryption").derive(key)
-    if not hmac.compare_digest(hmac.digest(derived[32:64], data[:-32], "sha256"), data[-32:]):
-        return None
-    cipher = Cipher(algorithms.AES(derived[:32]), modes.CTR(derived[64:] + bytes(4))).decryptor()
-    return cipher.update(data[:-32]) + cipher.finalize()
+    key, stream = cipher(material)
+    if hmac.compare_digest(hmac.digest(key, data[:-32], "sha256"), data[-32:]):
+        return stream.update(data[:-32])
 
 
 def keep_sent_files(root):
@@ -179,6 +182,21 @@ def by_size(directory):
     return sizes
 
 
+@lru_cache(maxsize=None)
+def head(path, modified):
+    with open(path, "rb") as file:
+        return file.read(3)
+
+
+@lru_cache(maxsize=None)
+def by_head(directory):
+    """快取資料夾的「前 3 個位元組 → 路徑」索引；檔案沒變就不重讀。"""
+    heads = {}
+    for modified, path in (file for files in by_size(directory).values() for file in files):
+        heads.setdefault(head(path, modified), []).append(path)
+    return heads
+
+
 def media_bytes(root, row, fields, folders, after=0):
     """依序產生 (欄位, 內容)：先是訊息指名的檔案，再以大小找候選、用訊息金鑰驗證。
 
@@ -193,12 +211,23 @@ def media_bytes(root, row, fields, folders, after=0):
             if key:
                 yield field, decrypt(data, key)
     size = int(obj(row["_contentMetadata"]).get("FILE_SIZE") or 0)
+    # 在 LINE 按「下載」另存的原圖在快取之外；大小要和訊息記載的完全相同才採用。
+    saved = Path(info.get("downloadedPath") or "")
+    if "originalPath" in fields and 0 < size < MAX_BYTES and saved.is_file() and saved.stat().st_size == size:
+        yield "downloadedPath", saved.read_bytes()
     if key and 0 < size < MAX_BYTES:
         for kind in folders:
             for folder in chat_folders(row["_chatId"], kind):
                 for modified, path in by_size(folder).get(size + 32, ()):
                     if modified >= after:
                         yield "authenticatedOriginal", decrypt(Path(path).read_bytes(), key)
+    if key and "thumbPath" in fields and not info.get("thumbPath"):
+        # LINE 有時不記縮圖位置：用訊息金鑰算出加密後的圖片檔頭，直接查出是哪個檔案。
+        for magic in (b"\xff\xd8\xff", b"\x89PN", b"GIF", b"RIF"):
+            wanted = cipher(key)[1].update(magic)
+            for folder in chat_folders(row["_chatId"], "m"):
+                for path in by_head(folder).get(wanted, ()):
+                    yield "thumbPath", decrypt(Path(path).read_bytes(), key)
 
 
 def attach(db, identity, field, saved, kind, now):
@@ -270,7 +299,7 @@ def save_clip(db, root, row, now):
 
 def save_assets(db, root, since, now, images, opened_after=None):
     """補齊 since 之後、還沒保存的媒體；opened_after 之後才在 LINE 點開的舊圖也一併補上原圖。"""
-    for cached in (sticker, emoji, by_size, chat_folders):
+    for cached in (sticker, emoji, by_size, by_head, chat_folders):
         cached.cache_clear()
     cursor = db.cursor()
     cursor.row_factory = sqlite3.Row

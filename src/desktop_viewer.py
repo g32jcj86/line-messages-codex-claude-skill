@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 import uuid
 
+import local_archive
 import viewer_queries
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -136,6 +137,7 @@ def save_geometry(root, window):
 def main():
     import webview
     import clr
+    threading.Thread(target=local_archive.warm, daemon=True).start()
     clr.AddReference('System.Drawing')
     clr.AddReference('System.Windows.Forms')
     from System import Action, Boolean, Func
